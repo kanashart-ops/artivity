@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import SwipeTabScreen from '@/components/swipe-tab-screen';
 import ModernTodayBody from '@/components/modern-today-body';
+import { cancelReminderForDay } from '@/database/daily-reminders';
 import {
   loadRestrictedItems,
   loadToday,
@@ -191,6 +192,10 @@ export default function TodayScreen() {
         restrictedIds: ateRestricted ? form.restrictedIds : [],
       });
       setModalOpen(false);
+      // The day is saved: remove today's alert before returning to Home.
+      // A notification error must never invalidate a successfully saved day.
+      try { await cancelReminderForDay(today.date); }
+      catch (error) { console.warn('Artivity reminder cancellation:', error); }
       await refresh();
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : 'Не удалось сохранить день.';

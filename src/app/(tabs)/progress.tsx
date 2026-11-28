@@ -9,6 +9,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { artivityTheme, softShadow } from '@/components/artivity-theme';
 import { WeeklyProgressRing } from '@/components/food-progress-ring';
 import WeightSection from '@/components/weight-section';
+import BodyMeasurementsSection from '@/components/body-measurements-section';
+import StepsAnalytics from '@/components/steps-analytics';
 import SwipeTabScreen from '@/components/swipe-tab-screen';
 import { loadToday, type TodaySnapshot } from '@/database/daily';
 import { getTrainingConsistency, type TrainingConsistency } from '@/database/intervals';
@@ -121,7 +123,9 @@ export default function ProgressScreen() {
                   <Text style={[styles.caption, { color: t.muted }]}>{formatKg(stats.tonnage.allKg)}</Text>
                 </View>
               </View>
+              <StepsAnalytics />
               <WeightSection />
+              <BodyMeasurementsSection />
               <View style={styles.grid}>
                 {[
                   { icon: 'flame-outline' as const, name: 'Серия', value: `${stats.today.currentStreak}`, label: 'дней подряд', color: '#EFA539' },

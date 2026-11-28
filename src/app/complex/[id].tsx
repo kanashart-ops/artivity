@@ -9,8 +9,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  addComplexExercise, deleteComplex, deleteComplexSession, getComplex,
-  listComplexExercises, listComplexSessions, removeComplexExercise,
+  deleteComplex, deleteComplexSession, getComplex,
+  listComplexExercises, listComplexSessions,
   saveComplexSession, updateComplex,
   type ComplexExercise, type ComplexSession, type WorkoutComplex,
 } from '@/database/complexes';
@@ -58,7 +58,7 @@ function latestDraft(exercises: ComplexExercise[], history: ComplexSession[]): E
 }
 
 export default function ComplexDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, sessionId } = useLocalSearchParams<{ id: string; sessionId?: string }>();
   const complexId = Number(id);
   const db = useSQLiteContext();
   const router = useRouter();
@@ -94,11 +94,20 @@ export default function ComplexDetailScreen() {
     ]);
     setComplex(info); setExercises(ex); setHistory(sessions);
     if (resetDraft) {
-      setEditingId(null);
-      setDateInput(formatDate(localDateString()));
-      setDrafts(latestDraft(ex, sessions));
+      const chosen = sessionId ? sessions.find(item => item.id === Number(sessionId)) : undefined;
+      if (chosen) {
+        setEditingId(chosen.id);
+        setDateInput(formatDate(chosen.performed_on));
+        setDrafts(chosen.exercises.map(item => ({
+          workoutId: item.workoutId, name: item.name, sets: toDraft(item.sets),
+        })));
+      } else {
+        setEditingId(null);
+        setDateInput(formatDate(localDateString()));
+        setDrafts(latestDraft(ex, sessions));
+      }
     }
-  }, [db, complexId]);
+  }, [db, complexId, sessionId]);
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -127,20 +136,17 @@ export default function ComplexDetailScreen() {
     setEditingId(null);
     setDateInput(formatDate(localDateString()));
     setDrafts(session
-      ? exercises.map(e => ({ workoutId: e.id, name: e.name, sets: toDraft(session.exercises.find(s => s.workoutId === e.id)?.sets) }))
+      ? session.exercises.map(e => ({ workoutId: e.workoutId, name: e.name, sets: toDraft(e.sets) }))
       : latestDraft(exercises, history));
     scrollRef.current?.scrollTo({ y: 0, animated: true });
   }
   function startEdit(session: ComplexSession) {
     setEditingId(session.id);
     setDateInput(formatDate(session.performed_on));
-    // Сохраняем возможность поправить старое занятие после удаления упражнения из шаблона.
-    const all = [
-      ...exercises.map(e => ({ workoutId: e.id, name: e.name, sets: toDraft(session.exercises.find(s => s.workoutId === e.id)?.sets) })),
-      ...session.exercises.filter(e => !exercises.some(x => x.id === e.workoutId))
-        .map(e => ({ workoutId: e.workoutId, name: e.name, sets: toDraft(e.sets) })),
-    ];
-    setDrafts(all);
+    // Исторический состав НЕ зависит от того, что сейчас находится в шаблоне.
+    setDrafts(session.exercises.map(e => ({
+      workoutId: e.workoutId, name: e.name, sets: toDraft(e.sets),
+    })));
     scrollRef.current?.scrollTo({ y: 0, animated: true });
   }
   async function save() {
@@ -150,7 +156,7 @@ export default function ComplexDetailScreen() {
       const rows = drafts.map(e => ({ workoutId: e.workoutId, sets: parseSets(e.sets) }));
       if (rows.every(e => e.sets.length === 0)) throw new Error('Заполни подходы хотя бы одного упражнения');
       setSaving(true);
-      await saveComplexSession(db, complexId, date, rows, editingId);
+      await saveComplexSession(db, complexId, date, rows, editingId, editingId === null);
       await reload(true);
       Alert.alert('Сохранено', 'Занятие и тоннаж сохранены на телефоне');
     } catch (e) {
@@ -163,37 +169,26 @@ export default function ComplexDetailScreen() {
       setSearch(''); setPickerOpen(true);
     } catch { Alert.alert('Ошибка', 'Не удалось открыть список упражнений'); }
   }
-  async function selectExercise(workoutId: number) {
-    try {
-      await addComplexExercise(db, complexId, workoutId);
-      setPickerOpen(false);
-      await reload(false);
-      const ex = await listComplexExercises(db, complexId);
-      const workout = ex.find(e => e.id === workoutId);
-      if (workout) {
-        setDrafts(old => old.some(e => e.workoutId === workoutId) ? old : [...old, { workoutId, name: workout.name, sets: toDraft() }]);
-      }
-    } catch(e) { Alert.alert('Ошибка', e instanceof Error ? e.message : 'Не удалось добавить'); }
+  function selectExercise(workoutId: number) {
+    const workout = availableWorkouts.find(e => e.id === workoutId);
+    if (!workout) return;
+    setDrafts(old => old.some(e => e.workoutId === workoutId)
+      ? old
+      : [...old, { workoutId, name: workout.name, sets: toDraft() }]);
+    setPickerOpen(false);
   }
   async function createExercise() {
     if (!search.trim()) return;
     try {
-      const workoutId = await addWorkout(db, search, complex?.category ?? 'strength');
-      await selectExercise(workoutId);
+      const newName = search.trim();
+      const workoutId = await addWorkout(db, newName, complex?.category ?? 'strength');
+      setDrafts(old => [...old, { workoutId, name: newName, sets: toDraft() }]);
+      setPickerOpen(false);
     } catch(e) { Alert.alert('Не удалось создать', e instanceof Error ? e.message : 'Ошибка'); }
   }
-  function confirmRemoveExercise(e: ComplexExercise) {
-    Alert.alert('Убрать упражнение из комплекса?',
-      `«${e.name}» исчезнет из шаблона, но его прежние результаты останутся в истории.`, [
-        { text: 'Отмена', style: 'cancel' },
-        { text: 'Убрать', style: 'destructive', onPress: () => {
-          void (async () => {
-            await removeComplexExercise(db, complexId, e.id);
-            setDrafts(old => old.filter(x => x.workoutId !== e.id));
-            await reload(false);
-          })().catch(() => Alert.alert('Ошибка', 'Не удалось убрать упражнение'));
-        } },
-      ]);
+  function removeDraftExercise(workoutId: number) {
+    // Убираем только из текущего занятия. Прошлые записи и библиотека сохраняются.
+    setDrafts(old => old.filter(x => x.workoutId !== workoutId));
   }
   function confirmDeleteSession(session: ComplexSession) {
     Alert.alert('Удалить занятие?', `Удалить комплекс за ${formatDate(session.performed_on)} и все его подходы?`, [
@@ -213,11 +208,11 @@ export default function ComplexDetailScreen() {
     catch (e) { Alert.alert('Ошибка', e instanceof Error ? e.message : 'Не удалось сохранить'); }
   }
   function confirmDeleteComplex() {
-    Alert.alert('Удалить комплекс?', 'Сам комплекс исчезнет, но история упражнений и тоннаж останутся.', [
+    Alert.alert('Удалить комплекс?', 'Комплекс без занятий будет удалён. Если есть сохранённые походы, удаление будет запрещено, чтобы не потерять их группировку.', [
       { text: 'Отмена', style: 'cancel' },
       { text: 'Удалить', style: 'destructive', onPress: () => {
         void deleteComplex(db, complexId).then(() => router.replace('/workouts'))
-          .catch(() => Alert.alert('Ошибка', 'Не удалось удалить комплекс'));
+          .catch(e => Alert.alert('Нельзя удалить', e instanceof Error ? e.message : 'Ошибка'));
       } },
     ]);
   }
@@ -252,19 +247,32 @@ export default function ComplexDetailScreen() {
               <Text style={[styles.sectionTitle, { color: foreground }]}>
                 {editingId === null ? 'Новая тренировка' : 'Редактирование занятия'}
               </Text>
-              <Text style={[styles.note, { color: muted }]}>Дата занятия</Text>
+              <Text style={[styles.note, { color: muted }]}>{editingId === null ? 'Дата занятия' : 'Дата исправляемого занятия (без изменения)'}</Text>
               <View style={styles.dateRow}>
                 <TextInput value={dateInput} onChangeText={setDateInput}
+                  editable={editingId === null}
                   keyboardType="numbers-and-punctuation" placeholder="ДД.ММ.ГГГГ"
-                  style={[styles.dateInput, { color: foreground, borderColor: border }]} />
-                <Pressable onPress={() => setDateInput(formatDate(localDateString()))} style={styles.todayChip}>
-                  <Text style={styles.todayText}>Сегодня</Text>
-                </Pressable>
+                  style={[styles.dateInput, { color: foreground, borderColor: border, opacity: editingId === null ? 1 : 0.75 }]} />
+                {editingId === null ? (
+                  <Pressable onPress={() => setDateInput(formatDate(localDateString()))} style={styles.todayChip}>
+                    <Text style={styles.todayText}>Сегодня</Text>
+                  </Pressable>
+                ) : null}
               </View>
+              <Text style={[styles.note, { color: muted, marginBottom: 9 }]}>
+                {editingId === null
+                  ? 'Меняй упражнения для этого похода. После сохранения такой состав станет основой следующего занятия.'
+                  : 'Исправляй старые подходы и веса. Дата и другие занятия останутся прежними.'}
+              </Text>
               <Text style={[styles.note, { color: muted, marginBottom: 9 }]}>Тоннаж = вес × повторы. Для двух гантелей укажи общий вес.</Text>
               {drafts.map(e => (
                 <View key={e.workoutId} style={[styles.exerciseCard, { borderColor: border }]}>
-                  <Text style={[styles.exerciseName, { color: foreground }]}>{e.name}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
+                    <Text style={[styles.exerciseName, { color: foreground, flex: 1, marginBottom: 0 }]}>{e.name}</Text>
+                    <Pressable onPress={() => removeDraftExercise(e.workoutId)} accessibilityLabel={`Убрать упражнение ${e.name} из занятия`} style={{ padding: 4 }}>
+                      <Ionicons name="close-circle-outline" color={muted} size={23} />
+                    </Pressable>
+                  </View>
                   <View style={styles.setHead}>
                     <Text style={[styles.indexLabel, { color: muted }]}>№</Text>
                     <Text style={[styles.colLabel, { color: muted }]}>Вес, кг</Text>
@@ -295,18 +303,6 @@ export default function ComplexDetailScreen() {
                 <Ionicons name="add" size={19} color={GREEN} />
                 <Text style={styles.addExerciseText}>Добавить упражнение</Text>
               </Pressable>
-              {exercises.length > 0 ? (
-                <View style={styles.currentExercises}>
-                  {exercises.map(e => (
-                    <View key={e.id} style={styles.exerciseTag}>
-                      <Text style={[styles.tagText, { color: muted }]} numberOfLines={1}>{e.name}</Text>
-                      <Pressable onPress={() => confirmRemoveExercise(e)} accessibilityLabel={`Убрать ${e.name}`}>
-                        <Ionicons name="close" color={muted} size={18} />
-                      </Pressable>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
               {editingId !== null ? (
                 <Pressable onPress={() => startNew()} style={styles.cancelEdit}>
                   <Text style={{ color: muted }}>Отменить редактирование</Text>
@@ -326,12 +322,20 @@ export default function ComplexDetailScreen() {
                   <Text style={[styles.historyText, { color: foreground }]} numberOfLines={1}>
                     {formatDate(session.performed_on)} · {session.exercises.length} упр. · {formatTonnage(session.tonnage_kg)}
                   </Text>
-                  {expandedId === session.id ? (
+                </Pressable>
+                {expandedId === session.id ? (
+                  <View style={{ marginTop: 8 }}>
                     <Text style={[styles.historyDetails, { color: muted }]}>
                       {session.exercises.map(e => `${e.name}: ${e.sets.map(s => `${s.weight_kg ?? '—'}кг×${s.reps ?? '—'}`).join(', ')}`).join('\n')}
                     </Text>
-                  ) : null}
-                </Pressable>
+                    <Pressable onPress={() => startEdit(session)} accessibilityRole="button"
+                      accessibilityLabel={`Исправить подходы комплекса за ${formatDate(session.performed_on)}`}
+                      style={{ alignSelf: 'flex-start', flexDirection: 'row', gap: 7, alignItems: 'center', paddingVertical: 9, paddingHorizontal: 2 }}>
+                      <Ionicons name="create-outline" color={GREEN} size={17} />
+                      <Text style={{ color: GREEN, fontSize: 13, fontWeight: '700' }}>Исправить подходы</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
                 <Pressable onPress={() => setMenuSession(session)} accessibilityLabel="Действия с записью" style={styles.dots}>
                   <Ionicons name="ellipsis-vertical" color={muted} size={23} />
                 </Pressable>
@@ -350,9 +354,9 @@ export default function ComplexDetailScreen() {
           <TextInput value={search} onChangeText={setSearch} placeholder="Поиск или новое название"
             placeholderTextColor={muted} style={[styles.search, { color: foreground, borderColor: border }]} />
           <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
-            {availableWorkouts.filter(e => !exercises.some(x => x.id === e.id) && e.name.toLowerCase().includes(search.trim().toLowerCase()))
+            {availableWorkouts.filter(e => !drafts.some(x => x.workoutId === e.id) && e.name.toLowerCase().includes(search.trim().toLowerCase()))
               .map(e => (
-                <Pressable key={e.id} onPress={() => void selectExercise(e.id)} style={[styles.pickerRow, { borderBottomColor: border }]}>
+                <Pressable key={e.id} onPress={() => selectExercise(e.id)} style={[styles.pickerRow, { borderBottomColor: border }]}>
                   <Text style={{ color: foreground, fontSize: 15, fontWeight: '600' }}>{e.name}</Text>
                   <Ionicons name="add-circle-outline" color={GREEN} size={23} />
                 </Pressable>
@@ -377,7 +381,7 @@ export default function ComplexDetailScreen() {
                   <Ionicons name="repeat-outline" color={GREEN} size={21} /><Text style={[styles.menuLabel, { color: foreground }]}>Повторить</Text>
                 </Pressable>
                 <Pressable style={styles.menuAction} onPress={() => { const selected = menuSession; setMenuSession(null); startEdit(selected); }}>
-                  <Ionicons name="pencil-outline" color={GREEN} size={21} /><Text style={[styles.menuLabel, { color: foreground }]}>Изменить</Text>
+                  <Ionicons name="pencil-outline" color={GREEN} size={21} /><Text style={[styles.menuLabel, { color: foreground }]}>Исправить подходы</Text>
                 </Pressable>
                 <Pressable style={styles.menuAction} onPress={() => { const selected = menuSession; setMenuSession(null); confirmDeleteSession(selected); }}>
                   <Ionicons name="trash-outline" color="#E45858" size={21} /><Text style={[styles.menuLabel, { color: '#E45858' }]}>Удалить</Text>

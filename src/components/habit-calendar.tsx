@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 
 import { loadCalendarMonth, type CalendarDay } from '@/database/calendar';
+import { getStepGoal, prettySteps } from '@/database/steps';
 import { artivityTheme, softShadow } from './artivity-theme';
 
 const WEEK_DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
@@ -85,6 +86,7 @@ export default function HabitCalendar({ refreshToken }: Props) {
   const [records, setRecords] = useState<Record<string, CalendarDay>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [stepGoal, setStepGoal] = useState(10000);
 
   const cells = useMemo(
     () => getCalendarCells(month.year, month.index),
@@ -99,10 +101,11 @@ export default function HabitCalendar({ refreshToken }: Props) {
   useEffect(() => {
     let mounted = true;
     setLoading(true);
-    loadCalendarMonth(db, month.year, month.index)
-      .then((data) => {
+    Promise.all([loadCalendarMonth(db, month.year, month.index), getStepGoal(db)])
+      .then(([data, goal]) => {
         if (!mounted) return;
         setRecords(data);
+        setStepGoal(goal);
         setError('');
       })
       .catch(() => {
@@ -174,6 +177,8 @@ export default function HabitCalendar({ refreshToken }: Props) {
           const chosen = selected === cell.date;
           const isToday = todayKey === cell.date;
           const hasCheck = info?.checkedIn ?? false;
+          const lowSteps = cell.date < todayKey && info?.steps !== null && info?.steps !== undefined && info.steps < stepGoal;
+          const metSteps = info?.steps !== null && info?.steps !== undefined && info.steps >= stepGoal;
           const shown = icons.slice(0, 2).join(' ');
           return (
             <View key={cell.date} style={styles.cellWrap}>
@@ -184,9 +189,10 @@ export default function HabitCalendar({ refreshToken }: Props) {
                 style={[
                   styles.day,
                   { backgroundColor: chosen ? (dark ? '#1C5442' : '#DDF9E9')
+                      : lowSteps ? (dark ? '#543036' : '#FFE5E5')
                       : hasCheck ? (dark ? '#213D36' : '#F0FFF6')
                       : dark ? '#202C37' : '#F8FAFC',
-                    borderColor: chosen ? '#11C779' : isToday ? '#89DDB4' : 'transparent',
+                    borderColor: chosen ? '#11C779' : lowSteps ? '#EF6B73' : isToday ? '#89DDB4' : 'transparent',
                   },
                 ]}
               >
@@ -200,7 +206,7 @@ export default function HabitCalendar({ refreshToken }: Props) {
                 <Text style={styles.emojis} numberOfLines={1}>
                   {shown}
                 </Text>
-                {icons.length > 2 ? <Text style={[styles.extra, { color: theme.muted }]}>+{icons.length - 2}</Text> : null}
+                {lowSteps ? <Text style={styles.lowSteps}>мало шагов</Text> : metSteps ? <Text style={styles.goodSteps}>✓ шаги</Text> : icons.length > 2 ? <Text style={[styles.extra, { color: theme.muted }]}>+{icons.length - 2}</Text> : null}
               </Pressable>
             </View>
           );
@@ -221,6 +227,12 @@ export default function HabitCalendar({ refreshToken }: Props) {
               <Ionicons name="close-circle-outline" size={22} color={theme.muted} />
             </Pressable>
           </View>
+          {activeDay?.steps !== null && activeDay?.steps !== undefined ? (
+            <Text style={[styles.detailText, { color: activeDay.steps < stepGoal && selected < todayKey ? '#EF6B73' : theme.text }]}>
+              👟 Шаги: {prettySteps(activeDay.steps)} / {prettySteps(stepGoal)}
+              {activeDay.steps >= stepGoal ? ' — цель выполнена' : selected < todayKey ? ' — ниже цели' : ''}
+            </Text>
+          ) : null}
           {!activeDay ? (
             <Text style={[styles.detailText, { color: theme.muted }]}>За этот день записей пока нет.</Text>
           ) : (
@@ -261,7 +273,7 @@ export default function HabitCalendar({ refreshToken }: Props) {
           <View style={styles.legendDot} />
           <Text style={[styles.legendText, { color: theme.muted }]}>день отмечен</Text>
         </View>
-        <Text style={[styles.legendText, { color: theme.muted }]}>🏋️ тренировка · 🏊 бассейн · 🍕 еда</Text>
+        <Text style={[styles.legendText, { color: theme.muted }]}>Красный день — шагов меньше цели · 🏋️ тренировка · 🏊 бассейн</Text>
       </View>
     </View>
   );
@@ -286,6 +298,8 @@ const styles = StyleSheet.create({
   checkDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#12C875' },
   emojis: { fontSize: 12, lineHeight: 18, marginTop: 3, textAlign: 'center' },
   extra: { fontSize: 9, fontWeight: '800', marginTop: 0 },
+  lowSteps: { fontSize: 8, fontWeight: '800', color: '#D64553', marginTop: 1 },
+  goodSteps: { fontSize: 9, fontWeight: '800', color: '#11A66C', marginTop: 1 },
   loader: { paddingVertical: 7 },
   error: { marginTop: 9, fontSize: 12, color: '#E04D50' },
   details: { padding: 12, borderRadius: 14, marginTop: 12 },

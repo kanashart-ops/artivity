@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-const DATABASE_VERSION = 7;
+const DATABASE_VERSION = 9;
 
 export async function initializeDatabase(db: SQLiteDatabase): Promise<void> {
   await db.execAsync(`
@@ -202,6 +202,36 @@ export async function initializeDatabase(db: SQLiteDatabase): Promise<void> {
         ALTER TABLE restricted_items ADD COLUMN activity_impact_days INTEGER;
         ALTER TABLE consumption_events ADD COLUMN pool_bonus_days INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE consumption_events ADD COLUMN inactivity_extra_days INTEGER NOT NULL DEFAULT 0;
+      `);
+    }
+
+    if (currentVersion < 8) {
+      // Шаги кэшируются локально. Старая история занятий и питания не затрагивается.
+      await db.execAsync(`
+        CREATE TABLE IF NOT EXISTS step_daily (
+          date TEXT PRIMARY KEY NOT NULL,
+          steps INTEGER NOT NULL CHECK(steps >= 0),
+          synced_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+    }
+
+    if (currentVersion < 9) {
+      // Обхваты тела: одна запись в день; существующие таблицы не меняются.
+      await db.execAsync(`
+        CREATE TABLE IF NOT EXISTS body_measurements (
+          date TEXT PRIMARY KEY NOT NULL,
+          waist_cm REAL CHECK (waist_cm > 0 AND waist_cm <= 400),
+          hips_cm REAL CHECK (hips_cm > 0 AND hips_cm <= 400),
+          chest_cm REAL CHECK (chest_cm > 0 AND chest_cm <= 400),
+          shoulders_cm REAL CHECK (shoulders_cm > 0 AND shoulders_cm <= 400),
+          arm_cm REAL CHECK (arm_cm > 0 AND arm_cm <= 400),
+          thigh_cm REAL CHECK (thigh_cm > 0 AND thigh_cm <= 400),
+          neck_cm REAL CHECK (neck_cm > 0 AND neck_cm <= 400),
+          calf_cm REAL CHECK (calf_cm > 0 AND calf_cm <= 400),
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
       `);
     }
 

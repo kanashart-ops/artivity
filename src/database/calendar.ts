@@ -12,6 +12,7 @@ export type CalendarDay = {
   pool: boolean;
   workouts: CalendarWorkout[];
   foods: string[];
+  steps: number | null;
 };
 
 type DailyRow = {
@@ -29,6 +30,7 @@ type WorkoutRow = {
 };
 
 type FoodRow = { date: string; name: string };
+type StepRow = { date: string; steps: number };
 
 export function monthDateKey(year: number, month: number): string {
   const m = String(month + 1).padStart(2, '0');
@@ -45,7 +47,7 @@ export async function loadCalendarMonth(
   const untilYear = month === 11 ? year + 1 : year;
   const next = monthDateKey(untilYear, month === 11 ? 0 : month + 1);
 
-  const [daily, workouts, foods, pool] = await Promise.all([
+  const [daily, workouts, foods, pool, steps] = await Promise.all([
     db.getAllAsync<DailyRow>(
       `SELECT date, checked_in, trained, light_day, alcohol
        FROM daily_entries WHERE date >= ? AND date < ?`,
@@ -70,6 +72,9 @@ export async function loadCalendarMonth(
     db.getAllAsync<{ date: string }>(
       'SELECT date FROM pool_visits WHERE date >= ? AND date < ?', from, next
     ),
+    db.getAllAsync<StepRow>(
+      'SELECT date, steps FROM step_daily WHERE date >= ? AND date < ?', from, next
+    ),
   ]);
 
   const result: Record<string, CalendarDay> = {};
@@ -77,7 +82,7 @@ export async function loadCalendarMonth(
     if (!result[date]) {
       result[date] = {
         date, checkedIn: false, manualWorkout: false,
-        lightDay: false, alcohol: false, pool: false, workouts: [], foods: [],
+        lightDay: false, alcohol: false, pool: false, workouts: [], foods: [], steps: null,
       };
     }
     return result[date];
@@ -102,6 +107,10 @@ export async function loadCalendarMonth(
   for (const entry of foods) {
     const day = ensure(entry.date);
     if (!day.foods.includes(entry.name)) day.foods.push(entry.name);
+  }
+
+  for (const entry of steps) {
+    ensure(entry.date).steps = entry.steps;
   }
 
   return result;

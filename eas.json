@@ -1,4 +1,3 @@
-
 {
   "cli": {
     "version": ">= 27.7.2",
@@ -13,7 +12,8 @@
       "distribution": "internal",
       "android": {
         "buildType": "apk"
-      }
+      },
+      "autoIncrement": true
     },
     "production": {
       "autoIncrement": true

@@ -45,6 +45,30 @@ export async function listComplexes(db: SQLiteDatabase): Promise<WorkoutComplex[
   `);
 }
 
+export type GymVisit = {
+  id: number;
+  complex_id: number;
+  name: string;
+  performed_on: string;
+  exercise_count: number;
+  tonnage_kg: number;
+};
+
+/** Хронология походов: каждое занятие комплекса — одна строка, новые сверху. */
+export async function listGymVisits(db: SQLiteDatabase): Promise<GymVisit[]> {
+  return db.getAllAsync<GymVisit>(`
+    SELECT cs.id, cs.complex_id, c.name, cs.performed_on,
+      COUNT(DISTINCT e.id) AS exercise_count,
+      COALESCE(SUM(s.weight_kg * s.reps), 0) AS tonnage_kg
+    FROM workout_complex_sessions cs
+    JOIN workout_complexes c ON c.id = cs.complex_id
+    LEFT JOIN workout_entries e ON e.complex_session_id = cs.id
+    LEFT JOIN workout_sets s ON s.entry_id = e.id
+    GROUP BY cs.id, cs.complex_id, c.name, cs.performed_on
+    ORDER BY cs.performed_on DESC, cs.id DESC
+  `);
+}
+
 export async function getComplex(db: SQLiteDatabase, id: number): Promise<WorkoutComplex | null> {
   const row = await db.getFirstAsync<WorkoutComplex>(`
     SELECT c.id, c.name, c.category, COUNT(DISTINCT cs.id) AS session_count,
@@ -82,6 +106,12 @@ export async function updateComplex(db: SQLiteDatabase, id: number, name: string
 // При удалении программы индивидуальная история упражнений сохраняется:
 // workout_entries.complex_session_id станет NULL по внешнему ключу.
 export async function deleteComplex(db: SQLiteDatabase, id: number) {
+  const existing = await db.getFirstAsync<{ total: number }>(
+    'SELECT COUNT(*) AS total FROM workout_complex_sessions WHERE complex_id = ?', id
+  );
+  if ((existing?.total ?? 0) > 0) {
+    throw new Error('Нельзя удалить комплекс с историей занятий: пропадёт группировка походов. Можно изменить название и состав.');
+  }
   await db.runAsync('DELETE FROM workout_complexes WHERE id = ?', id);
 }
 
@@ -157,7 +187,8 @@ export async function saveComplexSession(
   complexId: number,
   date: string,
   entries: ComplexSessionDraft[],
-  editingId: number | null = null
+  editingId: number | null = null,
+  saveAsTemplate = false
 ): Promise<void> {
   validateDate(date);
   const usable = entries.filter(e => e.sets.length > 0);
@@ -172,6 +203,12 @@ export async function saveComplexSession(
     }
   }
   await db.withExclusiveTransactionAsync(async tx => {
+    // Один поход в зал = одна запись комплекса за дату.
+    const sameDay = await tx.getFirstAsync<{ id: number }>(
+      `SELECT id FROM workout_complex_sessions
+       WHERE performed_on = ? AND id != ? LIMIT 1`, date, editingId ?? -1
+    );
+    if (sameDay) throw new Error('За эту дату уже есть поход в зал. Открой его в разделе «Походы» и измени состав.');
     let sessionId: number;
     if (editingId !== null) {
       const found = await tx.getFirstAsync<{ id: number }>(
@@ -179,7 +216,11 @@ export async function saveComplexSession(
       );
       if (!found) throw new Error('Запись комплекса не найдена');
       sessionId = editingId;
-      // Каскадно удаляет подходы только входящих в эту запись упражнений.
+      // Явно удаляем подходы старого занятия: безопасно даже при отключённых FK-каскадах.
+      await tx.runAsync(
+        'DELETE FROM workout_sets WHERE entry_id IN (SELECT id FROM workout_entries WHERE complex_session_id = ?)',
+        sessionId
+      );
       await tx.runAsync('DELETE FROM workout_entries WHERE complex_session_id = ?', sessionId);
       await tx.runAsync('UPDATE workout_complex_sessions SET performed_on = ? WHERE id = ?', date, sessionId);
     } else {
@@ -200,11 +241,26 @@ export async function saveComplexSession(
         );
       }
     }
+    // Состав сохранённого нового похода станет шаблоном для следующего раза.
+    // При редактировании СТАРОГО занятия шаблон не меняем.
+    if (saveAsTemplate) {
+      await tx.runAsync('DELETE FROM workout_complex_items WHERE complex_id = ?', complexId);
+      for (let i = 0; i < usable.length; i++) {
+        await tx.runAsync(
+          'INSERT INTO workout_complex_items (complex_id, workout_id, sort_order) VALUES (?, ?, ?)',
+          complexId, usable[i].workoutId, i + 1
+        );
+      }
+    }
   });
 }
 
 export async function deleteComplexSession(db: SQLiteDatabase, id: number) {
   await db.withExclusiveTransactionAsync(async tx => {
+    await tx.runAsync(
+      'DELETE FROM workout_sets WHERE entry_id IN (SELECT id FROM workout_entries WHERE complex_session_id = ?)',
+      id
+    );
     await tx.runAsync('DELETE FROM workout_entries WHERE complex_session_id = ?', id);
     await tx.runAsync('DELETE FROM workout_complex_sessions WHERE id = ?', id);
   });

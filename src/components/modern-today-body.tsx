@@ -2,13 +2,15 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 
 import type { TodaySnapshot } from '@/database/daily';
 import { artivityTheme, softShadow } from './artivity-theme';
 import { WeeklyProgressRing } from './food-progress-ring';
 import HabitCalendar from './habit-calendar';
+import DailyReminderCard from './daily-reminder-card';
+import StepsGoalCard from './steps-goal-card';
 import { loadTonnageTotals, formatTonnage } from '@/database/tonnage';
 import { hasPoolVisit, markPoolVisit, removePoolVisit } from '@/database/pool';
 
@@ -57,7 +59,8 @@ export default function ModernTodayBody({ today, loading, error, onOpenForm }: P
   const [poolMarked, setPoolMarked] = useState(false);
   const [poolBusy, setPoolBusy] = useState(false);
   const [poolRevision, setPoolRevision] = useState(0);
-  const calendarToken = useMemo(() => ({ today, poolRevision }), [today, poolRevision]);
+  const [stepsRevision, setStepsRevision] = useState(0);
+  const calendarToken = useMemo(() => ({ today, poolRevision, stepsRevision }), [today, poolRevision, stepsRevision]);
   const week = getWeekDays();
   const checked = new Set(checkedDays);
   const weekCount = week.filter((item) => checked.has(item.date)).length;
@@ -102,6 +105,8 @@ export default function ModernTodayBody({ today, loading, error, onOpenForm }: P
       setPoolBusy(false);
     }
   }
+
+  const onStepsChanged = useCallback(() => { setStepsRevision(revision => revision + 1); }, []);
 
   function onPoolTap() {
     if (poolBusy) return;
@@ -205,7 +210,9 @@ export default function ModernTodayBody({ today, loading, error, onOpenForm }: P
             </View>
           </View>
 
+          <StepsGoalCard onDataChanged={onStepsChanged} />
           <HabitCalendar refreshToken={calendarToken} />
+          <DailyReminderCard today={today} />
         </>
       ) : null}
       {error ? <Text style={{ color: '#EF5350', marginTop: 14 }}>{error}</Text> : null}
