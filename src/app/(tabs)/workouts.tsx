@@ -17,6 +17,7 @@ import {
   type Workout, type WorkoutCategory,
 } from '@/database/workouts';
 import { formatTonnage } from '@/database/tonnage';
+import { getLiveWorkout, type LiveWorkout } from '@/database/live-workout';
 import { hasImportedNovemberBackup, replaceWorkoutsWithNovemberBackup } from '@/database/import-november';
 import { restoreWorkoutBackup } from '@/database/workout-backup';
 import { pickWorkoutBackup, shareWorkoutBackup } from '@/database/workout-backup-files';
@@ -49,12 +50,14 @@ export default function WorkoutsScreen() {
   const [importing, setImporting] = useState(false);
   const [hasImported, setHasImported] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [activeWorkout, setActiveWorkout] = useState<LiveWorkout | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const [ex, groups, sessions, imported] = await Promise.all([
-        listWorkouts(db), listComplexes(db), listGymVisits(db), hasImportedNovemberBackup(db),
+      const [ex, groups, sessions, imported, active] = await Promise.all([
+        listWorkouts(db), listComplexes(db), listGymVisits(db), hasImportedNovemberBackup(db), getLiveWorkout(db),
       ]);
+      setActiveWorkout(active);
       setExercises(ex);
       setComplexes(groups);
       setVisits(sessions);
@@ -188,6 +191,18 @@ export default function WorkoutsScreen() {
             </Pressable>
           ))}
         </View>
+
+        {activeWorkout ? (
+          <Pressable onPress={() => router.push('/live-workout')} accessibilityRole="button"
+            style={{ backgroundColor: dark ? '#173F32' : '#E5F8ED', marginHorizontal: 18, marginBottom: 10, padding: 14, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <Ionicons name="play-circle" size={29} color="#22A788"/>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: fg, fontSize: 15, fontWeight: '800' }}>Продолжить тренировку</Text>
+              <Text style={{ color: muted, fontSize: 12 }}>{activeWorkout.complexName} · {activeWorkout.exercises.reduce((n, e) => n + e.sets.filter(s => s.done).length, 0)} подходов выполнено</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={19} color="#22A788"/>
+          </Pressable>
+        ) : null}
 
         {loading ? <ActivityIndicator color="#22A788" style={{ marginTop: 45 }} /> : (
           <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>

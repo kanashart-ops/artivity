@@ -243,6 +243,14 @@ export default function ComplexDetailScreen() {
               </View>
             </View>
 
+            {editingId === null ? (
+              <Pressable onPress={() => router.push({ pathname: '/live-workout', params: { id: String(complexId) } })}
+                accessibilityRole="button" style={{ backgroundColor: GREEN, borderRadius: 14, padding: 15, marginBottom: 14, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 9 }}>
+                <Ionicons name="play-circle-outline" size={23} color="#FFFFFF"/>
+                <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '800' }}>Начать тренировку</Text>
+              </Pressable>
+            ) : null}
+
             <View style={[styles.editor, { backgroundColor: card }]}>
               <Text style={[styles.sectionTitle, { color: foreground }]}>
                 {editingId === null ? 'Новая тренировка' : 'Редактирование занятия'}

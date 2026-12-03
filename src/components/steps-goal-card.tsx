@@ -183,6 +183,11 @@ export default function StepsGoalCard({ onDataChanged }: Props) {
         </View>
         <Ionicons name="chevron-forward" size={17} color={t.muted} />
       </Pressable>
+      {selectedSource === 'all' ? (
+        <Text style={[styles.sourceExplanation, { color: '#C77F24', marginTop: 7, marginBottom: 0 }]}>
+          Сейчас учитываются все доступные источники — в том числе телефон. Для шагов с часов открой «Источник» и выбери приложение, которое действительно записывает шаги часов.
+        </Text>
+      ) : null}
       {message ? <Text style={styles.error}>{message}</Text> : null}
 
       <Modal transparent visible={sourceModal} animationType="fade" onRequestClose={() => { if (!sourceBusy) setSourceModal(false); }}>
