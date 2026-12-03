@@ -114,7 +114,10 @@ function parsedSet(s: LiveSet): { weight_kg: number | null; reps: number } {
 export async function finishLiveWorkout(
   db: SQLiteDatabase
 ): Promise<{ sets: number; exercises: number; tonnageKg: number }> {
-  return db.withExclusiveTransactionAsync(async tx => {
+  // Expo SQLite requires the transaction callback to return void.
+  // Collect the result separately, while all database writes stay atomic.
+  const summary = { sets: 0, exercises: 0, tonnageKg: 0 };
+  await db.withExclusiveTransactionAsync(async tx => {
     const row = await tx.getFirstAsync<{ value: string }>(
       'SELECT value FROM app_settings WHERE key = ?', LIVE_KEY
     );
@@ -171,6 +174,9 @@ export async function finishLiveWorkout(
       );
     }
     await tx.runAsync('DELETE FROM app_settings WHERE key = ?', LIVE_KEY);
-    return { sets: setCount, exercises: finished.length, tonnageKg };
+    summary.sets = setCount;
+    summary.exercises = finished.length;
+    summary.tonnageKg = tonnageKg;
   });
+  return summary;
 }
